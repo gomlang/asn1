@@ -33,6 +33,9 @@ For explicit ASN.1 structures that contain additional tags, `Tlv`, `parse_tlv`, 
 SET OF ordering to universal tag 17. General ASN.1 SET components use a different
 schema-dependent tag order; this generic check is not sufficient to establish
 canonical DER for arbitrary SET schemas.
+Recursive validation reports offsets relative to the original input: structural
+and primitive semantic errors identify the offending TLV, while framing and OID
+errors retain their more specific byte positions.
 
 Universal tags must use their required primitive or constructed form, including
 types outside `Value`/`Schema`: REAL, RELATIVE-OID, TIME, ObjectDescriptor and

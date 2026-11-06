@@ -84,6 +84,18 @@ fn compare_der(left: Slice[u8], right: Slice[u8]) -> isize {
     }
 }
 
+fn tlv_header_size(length: isize) -> isize {
+    let mut size = 2;
+    if length >= 128 {
+        let mut remaining = length;
+        while remaining > 0 {
+            size += 1;
+            remaining /= 256;
+        }
+    }
+    size
+}
+
 fn validate_tlv(value: Tlv, limits: Limits, depth: isize, count: Ref[isize]) -> Result[(), Error] {
     if depth > limits.max_depth || count.get() >= limits.max_elements {
         return Result::Err(error(ErrorKind::Limit, 0, "DER nesting or element limit exceeded"))
@@ -133,7 +145,11 @@ fn validate_tlv(value: Tlv, limits: Limits, depth: isize, count: Ref[isize]) -> 
         }
     }
     if value.tag / 32 % 2 == 1 {
-        let children = split_tlvs(value.content.as_slice(), limits)?;
+        let content_offset = tlv_header_size(value.content.len());
+        let children = split_tlvs(value.content.as_slice(), limits).map_err(
+            |problem| Error { offset: content_offset + problem.offset, ..problem },
+        )?;
+        let mut child_offset = content_offset;
         let mut previous: Option[Vec[u8]] = Option::None;
         for child in children {
             if value.tag == 49 {
@@ -141,13 +157,20 @@ fn validate_tlv(value: Tlv, limits: Limits, depth: isize, count: Ref[isize]) -> 
                 if let Some(last) = previous {
                     if compare_der(last.as_slice(), encoded.as_slice()) > 0 {
                         return Result::Err(
-                            error(ErrorKind::NonCanonical, 0, "SET elements are unsorted"),
+                            error(
+                                ErrorKind::NonCanonical,
+                                child_offset,
+                                "SET elements are unsorted",
+                            ),
                         )
                     }
                 }
                 previous = Option::Some(encoded);
             }
-            validate_tlv(child, limits, depth + 1, count)?;
+            validate_tlv(child, limits, depth + 1, count).map_err(
+                |problem| Error { offset: child_offset + problem.offset, ..problem },
+            )?;
+            child_offset += tlv_header_size(child.content.len()) + child.content.len();
         }
     } else {
         match value.tag {
@@ -178,7 +201,12 @@ fn validate_tlv(value: Tlv, limits: Limits, depth: isize, count: Ref[isize]) -> 
                 return Result::Err(error(ErrorKind::InvalidValue, 0, "NULL must be empty"))
             },
             6 => {
-                let _ = decode_oid(value.content.as_slice(), limits)?;
+                let _ = decode_oid(value.content.as_slice(), limits).map_err(
+                    |problem| Error {
+                        offset: tlv_header_size(value.content.len()) + problem.offset,
+                        ..problem,
+                    },
+                )?;
             },
             12 => {
                 utf8::validate(value.content.as_slice()).map_err(
